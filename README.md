@@ -266,11 +266,15 @@ python -m scripts.flight_review new.bbl --compare old.bbl
 
 The skill uses it to run a guided session: one change per flight, each explained before it is applied (what the setting is, what it does on this quad, why it is suggested, what the pilot should feel, what it costs, how to undo it) and judged on the next log. The method is in `references/blackbox-tuning.md` and the per-setting explanations in `references/tuning-explainers.md`. Stability margins from an ordinary log are estimates; a chirp log is needed for figures to rely on.
 
-With the quad plugged in, the skill can fetch the logs itself. The CLI command `msc` reboots the flight controller as a USB drive (it stays that way until it is unplugged and plugged in again). Each fetch also stores the config the logs were flown with:
+With the quad plugged in, the skill can fetch the logs itself. It reads them off the onboard flash over the serial port, so the quad keeps running and never has to be unplugged (macOS and Linux; about 20 seconds per megabyte). Each fetch also stores the config the logs were flown with:
 
 ```bash
-# Save `diff all`, send `msc`, copy new logs and diff_all.txt into logs/<craft>/<date>/<time>/, eject
+# Save `diff all`, read the flash, store new logs and diff_all.txt in logs/<craft>/<date>/<time>/
 python -m scripts.fetch_logs --port /dev/tty.usbmodemXXXX
+
+# Board that logs to an SD card: reboot it as a USB drive (CLI `msc`) and copy from the drive.
+# It stays a drive until it is unplugged and plugged in again
+python -m scripts.fetch_logs --port /dev/tty.usbmodemXXXX --msc
 
 # Drive already mounted and the diff saved by hand
 python -m scripts.fetch_logs --config my_diff.txt
@@ -385,7 +389,7 @@ The runner exits with code 0 if all evals pass, 1 if any fail (CI-friendly).
 │   ├── step_response.py      Closed-loop step response — thin wrapper over betaflight-chirp-core
 │   ├── spectral_analysis.py  Noise spectrum / FFT peaks + harmonics — thin wrapper over betaflight-chirp-core
 │   ├── flight_review.py      Tuning evidence from an ordinary log, what-if predictions, before and after
-│   ├── fetch_logs.py         Copy blackbox logs from a flight controller in USB drive mode (CLI `msc`)
+│   ├── fetch_logs.py         Fetch blackbox logs and `diff all` from a flight controller over its serial port
 │   ├── chirp_analysis.py     Chirp Bode + throttle resonance map + HTML report — thin wrapper over betaflight-chirp-core
 │   ├── run_evals.py          Automated eval runner (Claude API + judge model)
 │   ├── selftest.py           Stdlib-only smoke test for the scripts

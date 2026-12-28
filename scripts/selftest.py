@@ -221,6 +221,114 @@ def test_fetch_logs() -> bool:
     return ok
 
 
+def fake_flight_controller(master: int, flash: bytes, diff: bytes, stop, drop_every: int = 4) -> None:
+    """Answer the CLI and the MSP flash commands on a pty, losing every Nth flash reply."""
+    import os
+    import select
+    import struct
+    from scripts.fetch_logs import _xor
+
+    def send(data: bytes) -> None:
+        while data:
+            data = data[os.write(master, data):]
+
+    buf, in_cli, reads = bytearray(), False, 0
+    while not stop.is_set():
+        if not select.select([master], [], [], 0.05)[0]:
+            continue
+        try:
+            buf += os.read(master, 4096)
+        except OSError:
+            return
+        while buf:
+            if in_cli:
+                if b"\n" not in buf:
+                    break
+                line, _, rest = bytes(buf).partition(b"\n")
+                buf[:] = rest
+                word = line.strip()
+                in_cli = not word.startswith(b"exit")
+                send(b"diff all\r\n" + diff + b"\r\n# " if word == b"diff all" else b"\r\n# ")
+            elif buf[:1] == b"#":
+                in_cli = True
+                del buf[:1]
+            elif buf[:3] == b"$M<":
+                if len(buf) < 6 or len(buf) < 6 + buf[3]:
+                    break
+                size, cmd = buf[3], buf[4]
+                payload = bytes(buf[5:5 + size])
+                del buf[:6 + size]
+                if cmd == 70:
+                    body = struct.pack("<BIII", 3, 128, 8 << 20, len(flash))
+                elif cmd == 71:
+                    at, want, _ = struct.unpack("<IHB", payload)
+                    chunk = flash[at:at + min(want, 4096)]
+                    body = struct.pack("<IHB", at, len(chunk), 0) + chunk
+                    reads += 1
+                    if reads % drop_every == 0:
+                        continue
+                else:
+                    continue
+                head = bytes([len(body), cmd]) if len(body) < 255 else bytes([255, cmd]) + struct.pack("<H", len(body))
+                send(b"$M>" + head + body + bytes([_xor(head + body)]))
+            elif buf[:1] in (b"$", b"\r", b"\n") and len(buf) < 3:
+                break
+            else:
+                del buf[:1]
+
+
+def test_fetch_serial() -> bool:
+    print("fetch_logs: read the flash over a stand-in serial port")
+    import os
+    import tempfile
+    import threading
+    from scripts import fetch_logs
+
+    start = fetch_logs.LOG_START + b"\nH Craft name:test quad\n"
+    armings = [start + bytes(range(256)) * 20, start + b"$M>\xff" * 3000, start + b"\x00" * 700]
+    flash = b"".join(armings)
+    ok = _check("splits a flash dump at each log header", fetch_logs.split_logs(flash) == armings)
+    ok &= _check("an erased flash holds no logs", fetch_logs.split_logs(b"\xff" * 4096) == [])
+
+    body = bytes([7, 0, 0, 0]) + b"x" * 4100
+    head = bytes([255, 71]) + len(body).to_bytes(2, "little")
+    frame = b"junk$M>" + head + body + bytes([fetch_logs._xor(head + body)])
+    part = bytearray(frame[:2000])
+    ok &= _check("waits for the rest of a large reply", fetch_logs.take_msp_frame(part, 71) is None)
+    part += frame[2000:]
+    ok &= _check("reads a large reply", fetch_logs.take_msp_frame(part, 71) == body and not part)
+
+    try:
+        import pty
+        import termios  # noqa: F401
+    except ImportError:
+        print("  [SKIP] serial read: no pty on this system")
+        return ok
+    diff = b"# version\r\n# Betaflight / X\r\nset tpa_rate = 35\r\n\r\n# save configuration\r\nsave"
+    master, slave = pty.openpty()
+    stop = threading.Event()
+    board = threading.Thread(target=fake_flight_controller, args=(master, flash, diff, stop), daemon=True)
+    board.start()
+    link = fetch_logs.Port(os.ttyname(slave))
+    try:
+        config = fetch_logs.capture_diff(link, "exit noreboot")
+        dump = fetch_logs.read_flash(link)
+    finally:
+        link.close()
+        stop.set()
+        board.join(2.0)
+        os.close(master)
+        os.close(slave)
+    ok &= _check("saves diff all over the CLI", config.startswith("# version\n") and config.endswith("save\n"))
+    ok &= _check("reads the flash over MSP despite lost replies", dump == flash, f"{len(dump or b'')} bytes")
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = fetch_logs.stage_flash(dump or b"", Path(tmp), include_whole_flash=False)
+        ok &= _check("stages one file per arming",
+                     [(p.name, p.read_bytes()) for p in staged]
+                     == [(f"btfl_{i:03d}.bbl", a) for i, a in enumerate(armings, start=1)])
+    return ok
+
+
 def test_flight_review() -> bool:
     print("flight_review: synthetic closed-loop flight")
     try:
@@ -265,6 +373,7 @@ def main() -> int:
         test_chirp(),
         test_analysers_smoke(),
         test_fetch_logs(),
+        test_fetch_serial(),
         test_flight_review(),
     ]
     print()

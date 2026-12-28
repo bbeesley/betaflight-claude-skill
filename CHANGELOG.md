@@ -52,15 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   explains each tuning setting from the 2026.6.2 firmware source. SKILL.md
   gains the matching rules, five evals cover them, and the self-test runs the
   review on a simulated flight.
-- `scripts/fetch_logs.py` copies blackbox logs off a flight controller that has
-  been put into USB drive mode with the CLI command `msc`, into
-  `logs/<craft>/<date>/<time>/` (ignored by git), skipping logs already held,
-  and ejects the drive. The skill offers this when the quad is connected, after
-  a yes, and says that the quad needs a power cycle afterwards.
-- `fetch_logs --port <serial port>` reads `diff all` over the CLI before sending
-  `msc` and saves it as `diff_all.txt` beside the logs, so every fetched log is
-  stored with the config it was flown with. `--config <file>` stores a diff
-  saved by other means; `--diff-only` saves the config without fetching.
+- `scripts/fetch_logs.py --port <serial port>` fetches blackbox logs from a
+  connected flight controller into `logs/<craft>/<date>/<time>/` (ignored by
+  git), skipping logs already held. It reads the onboard flash over the serial
+  port (MSP), so the quad keeps running and is never unplugged. `--msc` copies
+  from USB drive mode instead (CLI command `msc`), for boards that log to an SD
+  card; those need a power cycle afterwards.
+- Every fetch reads `diff all` over the CLI first and saves it as `diff_all.txt`
+  beside the logs, so each log is stored with the config it was flown with.
+  `--config <file>` stores a diff saved by other means; `--diff-only` saves the
+  config without fetching.
 - `.mcp.json` makes the Betaflight MCP server available when working in this
   repository.
 - `scripts/_core_import.py` — stdlib-only import guard used by the four analysis

@@ -75,17 +75,17 @@ Never chain `set_*` + `save_config` without an explicit confirmation step. `save
 
 ## Fetching blackbox logs
 
-The server has no tool that reads logs off the flash, but the CLI can switch the flight controller into USB drive mode. Fetch before changing any setting, so the saved `diff all` is the config the logs were flown with:
+The server has no tool that reads logs off the flash, so `scripts/fetch_logs.py` reads them over the serial port itself. The quad keeps running: no reboot and no replug. Fetch before changing any setting, so the saved `diff all` is the config the logs were flown with:
 
 ```
-1. get_dataflash_summary                      ← straight after connecting, before any CLI tool; usedSize 0 means no logs
-2. Ask for a yes: the quad reboots as a USB drive and stays one until it is power cycled
-3. disconnect_flight_controller               ← frees the serial port for the script
-4. python -m scripts.fetch_logs --port <port> ← saves diff all, sends msc, copies the logs and diff_all.txt, ejects
-5. User unplugs and replugs the quad; reconnect
+1. disconnect_flight_controller               ← frees the serial port; only one program can hold it
+2. python -m scripts.fetch_logs --port <port> ← saves diff all, reads the flash, stores the logs and diff_all.txt
+3. connect_flight_controller                  ← carry on with the session
 ```
 
-If the script cannot open the port: `cli_diff`, write the output to a file unchanged, `cli_exec("msc")`, then `python -m scripts.fetch_logs --config <file>`.
+A board that logs to an SD card has no flash to read; the script says so. Add `--msc` for those: it sends the CLI command `msc`, which reboots the board as a USB drive until it is power cycled, so ask for a yes first and for the replug afterwards.
+
+If the script cannot open the port (Windows): `cli_diff`, write the output to a file unchanged, `cli_exec("msc")`, then `python -m scripts.fetch_logs --config <file>`.
 
 Erasing the flash afterwards is a separate step with its own confirmation (`erase_blackbox_logs`, straight after a fresh connect). Details: `blackbox-tuning.md`, "Getting the logs off the quad".
 

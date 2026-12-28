@@ -182,18 +182,19 @@ To try two variants on the same day, copy PID profile 1 to profile 2 (Configurat
 
 ## Getting the logs off the quad
 
-The pilot does not have to copy logs by hand. The CLI command `msc` reboots the flight controller as a USB drive, and `scripts/fetch_logs.py` copies the logs from it.
+The pilot does not have to copy logs by hand or touch the quad. `scripts/fetch_logs.py` reads the logs over the serial port the quad is already plugged into, the way the Configurator's "Save flash to file" does. The quad keeps running: no reboot and no replug.
 
 **Every fetched log is stored with the config it was flown with**: the output of `diff all`, saved as `diff_all.txt` in the same folder. That only holds if the logs are fetched before any setting is changed, so after a flight the order is always fetch first, change second.
 
-1. **Ask first.** Tell the pilot the quad will reboot as a USB drive and will stay that way until they unplug it and plug it in again. Get a yes, as for a save.
-2. **Check there is something to fetch.** With the Betaflight MCP server, call `get_dataflash_summary` straight after connecting, before any CLI tool. `usedSize` of 0 means no logs.
-3. **Free the serial port.** Call the MCP `disconnect_flight_controller` tool (or have the pilot close the Configurator). Only one program can talk to the port at a time.
-4. **Fetch.** Run `python -m scripts.fetch_logs --port <serial port>`. It reads `diff all` over the CLI, sends `msc`, waits up to 60 seconds for the drive, copies the logs it does not already hold into `logs/<craft>/<date>/<time>/` under the current folder (craft name from the log header; `--craft` or `--dest` to override), writes `diff_all.txt` beside them, checks the sizes and ejects the drive. Keep `logs/` out of git.
-5. **Power cycle.** Ask the pilot to unplug the quad and plug it in again, then reconnect. Ejecting is not enough: the system mounts the drive again while the quad is plugged in.
-6. **Review.** Run `flight_review` on the new log, with `--compare` against the previous one.
+1. **Say what you are doing.** Reading changes nothing on the quad, so it needs no confirmation. It takes about 20 seconds per megabyte of log.
+2. **Free the serial port.** Call the MCP `disconnect_flight_controller` tool (or have the pilot close the Configurator). Only one program can talk to the port at a time.
+3. **Fetch.** Run `python -m scripts.fetch_logs --port <serial port>`. It reads `diff all` over the CLI, leaves the CLI without a reboot, reads the used part of the flash, splits it into one file per arming and stores the logs it does not already hold in `logs/<craft>/<date>/<time>/` under the current folder (craft name from the log header; `--craft` or `--dest` to override), with `diff_all.txt` beside them. Keep `logs/` out of git.
+4. **Reconnect** the MCP server with `connect_flight_controller` if the session goes on.
+5. **Review.** Run `flight_review` on the new log, with `--compare` against the previous one.
 
-If the script cannot use the port (Windows, or no serial access): save the config yourself, then switch modes. With the MCP server, call `cli_diff`, write its output to a file unchanged, send `msc` with `cli_exec`, and run `python -m scripts.fetch_logs --config <file>`. Without the MCP server, ask the pilot to paste `diff all` from the Configurator CLI tab and then type `msc` there.
+**Boards that log to an SD card** have no flash to read this way; the script says so. For those, run `python -m scripts.fetch_logs --port <serial port> --msc`. It saves `diff all`, sends the CLI command `msc`, which reboots the board as a USB drive, and copies from the drive. The board stays a drive until it is unplugged and plugged in again (ejecting is not enough), so get a yes first and ask for the power cycle afterwards.
+
+If the script cannot use the port at all (Windows, or no serial access): with the MCP server, call `cli_diff`, write its output to a file unchanged, send `msc` with `cli_exec`, and run `python -m scripts.fetch_logs --config <file>`. Without the MCP server, ask the pilot to paste `diff all` from the Configurator CLI tab and then either type `msc` there or use the Blackbox tab, "Save flash to file".
 
 If a setting was changed between the flight and the fetch, the diff is no longer the config as flown. Put the changed values back in the saved file and say so in a comment line at the top (`#` lines are ignored by the CLI), or do not save it. The log header also records the tune as flown: `flight_review --compare` lists every header setting that differs between two logs.
 
@@ -204,8 +205,10 @@ What to know:
 - Each arming writes one file (`btfl_001.bbl`, `btfl_002.bbl`, and so on). A file of a few kilobytes is an arm and disarm on the ground: use the large ones. `btfl_all.bbl` is the whole flash in one file and is skipped unless `--all` is given.
 - File dates are meaningless on a quad without GPS or a clock. Go by file number and size.
 - Fetching does not erase anything. Erasing is a separate step that needs its own yes (`erase_blackbox_logs`, straight after a fresh connect). A full flash records nothing on the next flight, so offer to erase once the logs are safely copied.
-- If no drive appears, the firmware was built without mass storage (`help msc` lists nothing) or the flash is empty. Fall back to the Configurator Blackbox tab, "Save flash to file".
-- Tested on a board with onboard flash. A board that logs to an SD card presents the card itself, and the script also looks in its `LOGS` folder.
+- The flight controller sometimes loses a reply while the flash is read. The script asks again, up to 8 times per block, and stops with an error, saving nothing, if a block never arrives. A short pause in the progress lines is normal.
+- "The flash holds no logs" means the flash is empty: nothing was recorded, or it was erased.
+- With `--msc`, if no drive appears, the firmware was built without mass storage (`help msc` lists nothing) or there are no logs. Fall back to the Configurator Blackbox tab. A board that logs to an SD card presents the card itself, and the script also looks in its `LOGS` folder.
+- Tested on a board with onboard flash (Betaflight 2026.6.2, macOS). The serial read needs macOS or Linux.
 
 ## Step 7: judge the result
 
