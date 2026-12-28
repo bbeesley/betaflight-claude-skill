@@ -213,6 +213,11 @@ def test_fetch_logs() -> bool:
         again = fetch_logs.copy_logs(logs, dest / "second", include_whole_flash=False, library=dest)
         ok &= _check("does not copy a log it already holds",
                      not [r for r in again if r["status"] == "copied"] and not (dest / "second").exists())
+    raw = b"# diff all\r\n\r\n# version\r\n# Betaflight / X\r\nset tpa_rate = 35\r\n\r\n# save configuration\r\nsave\r\n# "
+    cleaned = fetch_logs.clean_diff(raw) or ""
+    ok &= _check("cleans a captured diff all",
+                 cleaned.startswith("# version\n") and cleaned.endswith("save\n") and "\r" not in cleaned)
+    ok &= _check("rejects a diff cut short", fetch_logs.clean_diff(raw[:40]) is None)
     return ok
 
 

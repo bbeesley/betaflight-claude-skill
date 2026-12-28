@@ -266,11 +266,14 @@ python -m scripts.flight_review new.bbl --compare old.bbl
 
 The skill uses it to run a guided session: one change per flight, each explained before it is applied (what the setting is, what it does on this quad, why it is suggested, what the pilot should feel, what it costs, how to undo it) and judged on the next log. The method is in `references/blackbox-tuning.md` and the per-setting explanations in `references/tuning-explainers.md`. Stability margins from an ordinary log are estimates; a chirp log is needed for figures to rely on.
 
-With the quad plugged in, the skill can fetch the logs itself. The CLI command `msc` reboots the flight controller as a USB drive (it stays that way until it is unplugged and plugged in again), and then:
+With the quad plugged in, the skill can fetch the logs itself. The CLI command `msc` reboots the flight controller as a USB drive (it stays that way until it is unplugged and plugged in again). Each fetch also stores the config the logs were flown with:
 
 ```bash
-# Wait for the drive, copy new logs into logs/<craft>/<date>/<time>/, eject
-python -m scripts.fetch_logs
+# Save `diff all`, send `msc`, copy new logs and diff_all.txt into logs/<craft>/<date>/<time>/, eject
+python -m scripts.fetch_logs --port /dev/tty.usbmodemXXXX
+
+# Drive already mounted and the diff saved by hand
+python -m scripts.fetch_logs --config my_diff.txt
 ```
 
 

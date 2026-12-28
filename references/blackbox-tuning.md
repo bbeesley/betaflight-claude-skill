@@ -184,12 +184,20 @@ To try two variants on the same day, copy PID profile 1 to profile 2 (Configurat
 
 The pilot does not have to copy logs by hand. The CLI command `msc` reboots the flight controller as a USB drive, and `scripts/fetch_logs.py` copies the logs from it.
 
+**Every fetched log is stored with the config it was flown with**: the output of `diff all`, saved as `diff_all.txt` in the same folder. That only holds if the logs are fetched before any setting is changed, so after a flight the order is always fetch first, change second.
+
 1. **Ask first.** Tell the pilot the quad will reboot as a USB drive and will stay that way until they unplug it and plug it in again. Get a yes, as for a save.
 2. **Check there is something to fetch.** With the Betaflight MCP server, call `get_dataflash_summary` straight after connecting, before any CLI tool. `usedSize` of 0 means no logs.
-3. **Switch to drive mode.** Send `msc` with the MCP `cli_exec` tool. Without the MCP server, ask the pilot to type `msc` in the Configurator CLI tab. The serial connection drops; that is expected.
-4. **Copy.** Run `python -m scripts.fetch_logs`. It waits up to 60 seconds for a drive holding blackbox logs, copies the ones it does not already hold into `logs/<craft>/<date>/<time>/` under the current folder (craft name from the log header; `--craft` or `--dest` to override), checks the sizes and ejects the drive. Keep `logs/` out of git.
+3. **Free the serial port.** Call the MCP `disconnect_flight_controller` tool (or have the pilot close the Configurator). Only one program can talk to the port at a time.
+4. **Fetch.** Run `python -m scripts.fetch_logs --port <serial port>`. It reads `diff all` over the CLI, sends `msc`, waits up to 60 seconds for the drive, copies the logs it does not already hold into `logs/<craft>/<date>/<time>/` under the current folder (craft name from the log header; `--craft` or `--dest` to override), writes `diff_all.txt` beside them, checks the sizes and ejects the drive. Keep `logs/` out of git.
 5. **Power cycle.** Ask the pilot to unplug the quad and plug it in again, then reconnect. Ejecting is not enough: the system mounts the drive again while the quad is plugged in.
 6. **Review.** Run `flight_review` on the new log, with `--compare` against the previous one.
+
+If the script cannot use the port (Windows, or no serial access): save the config yourself, then switch modes. With the MCP server, call `cli_diff`, write its output to a file unchanged, send `msc` with `cli_exec`, and run `python -m scripts.fetch_logs --config <file>`. Without the MCP server, ask the pilot to paste `diff all` from the Configurator CLI tab and then type `msc` there.
+
+If a setting was changed between the flight and the fetch, the diff is no longer the config as flown. Put the changed values back in the saved file and say so in a comment line at the top (`#` lines are ignored by the CLI), or do not save it. The log header also records the tune as flown: `flight_review --compare` lists every header setting that differs between two logs.
+
+To save the current config without fetching anything: `python -m scripts.fetch_logs --port <serial port> --diff-only --dest <folder>`. This leaves the quad running.
 
 What to know:
 

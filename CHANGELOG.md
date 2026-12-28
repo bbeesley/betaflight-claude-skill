@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `logs/<craft>/<date>/<time>/` (ignored by git), skipping logs already held,
   and ejects the drive. The skill offers this when the quad is connected, after
   a yes, and says that the quad needs a power cycle afterwards.
+- `fetch_logs --port <serial port>` reads `diff all` over the CLI before sending
+  `msc` and saves it as `diff_all.txt` beside the logs, so every fetched log is
+  stored with the config it was flown with. `--config <file>` stores a diff
+  saved by other means; `--diff-only` saves the config without fetching.
+- `.mcp.json` makes the Betaflight MCP server available when working in this
+  repository.
 - `scripts/_core_import.py` — stdlib-only import guard used by the four analysis
   CLIs and the self-test. A missing compute core now explains whether the cause is
   an interpreter older than 3.10 (uninstallable) or a plain missing install, instead
