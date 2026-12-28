@@ -109,12 +109,14 @@ Each entry in `noise_spectrum.axes.{ax}.peaks`:
 | P gain | `p_roll`, `p_pitch`, `p_yaw` | `set p_roll = <val>` |
 | I gain | `i_roll`, `i_pitch`, `i_yaw` | `set i_roll = <val>` |
 | D gain | `d_roll`, `d_pitch` | `set d_roll = <val>` |
-| D-term LPF cutoff | `dterm_lowpass_hz` | `set dterm_lowpass_hz = <val>` |
-| D-term LPF type | `dterm_lowpass_type` | `set dterm_lowpass_type = PT1` |
+| D-term LPF cutoff | `dterm_lpf1_dyn_min_hz`, `dterm_lpf1_dyn_max_hz`, `dterm_lpf2_static_hz` | `set dterm_lpf1_dyn_max_hz = <val>` |
+| D-term LPF type | `dterm_lpf1_type` | `set dterm_lpf1_type = PT1` |
 | RPM filter enable | `rpm_filter_harmonics` | `set rpm_filter_harmonics = 3` (0 = off) |
 | RPM filter fade | `rpm_filter_fade_range_hz` | `set rpm_filter_fade_range_hz = 50` |
-| Gyro LPF cutoff | `gyro_lowpass_hz` | `set gyro_lowpass_hz = <val>` |
-| FF gain | `feedforward_roll` etc. | `set feedforward_roll = <val>` |
+| Gyro LPF cutoff | `gyro_lpf1_dyn_min_hz`, `gyro_lpf1_dyn_max_hz`, `gyro_lpf2_static_hz` | `set gyro_lpf1_dyn_max_hz = <val>` |
+| FF gain | `f_roll`, `f_pitch`, `f_yaw` | `set f_roll = <val>` |
+
+Names above were checked on Betaflight 2026.6; confirm with `get <name>` on older firmware. On 2025.12 and later `d_roll` is the base D and `d_max_roll` the peak; check the firmware version before writing D.
 
 Save after changes: `save`
 

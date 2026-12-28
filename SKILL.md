@@ -32,6 +32,7 @@ When in doubt, apply this skill — under-triggering is a worse failure mode tha
    - **No artifact, generic question** → answer from `references/`
 
 2. **Read the relevant reference file** before answering specific questions:
+   - Improving how a quad flies from a blackbox log → `references/blackbox-tuning.md` (session method) and `references/tuning-explainers.md` (what each setting does)
    - PID/filter/rates questions → `references/pid-tuning.md` (fallback: `pid-tuning.md`)
    - CLI command syntax → `references/cli-commands.md` (fallback: `cli-commands.md`)
    - Specific `set` parameters → `references/parameters.md` (fallback: `parameters.md`)
@@ -43,6 +44,24 @@ When in doubt, apply this skill — under-triggering is a worse failure mode tha
 3. **Diagnose, don't guess.** If symptoms are ambiguous, ask one or two targeted questions (frame size, motor KV, prop, battery, firmware version) before recommending changes.
 
 4. **Recommend changes as CLI snippets** the user can paste directly into Betaflight Configurator's CLI tab. Always wrap them in a code block and end with `save`.
+
+5. **Explain every tuning change before proposing it** (see "Recommending a tuning change" below). The pilot decides; a `set` line they do not understand is no use to them.
+
+## Recommending a tuning change
+
+These rules apply to every change to PIDs, filters, TPA, feedforward, RC smoothing, idle or battery settings, whether it comes from a log, a diff or a description of how the quad flies.
+
+1. **One change per flight.** One setting, or one family that only makes sense together. Several changes at once cannot be judged, and if the flight is worse nobody knows why. If the user asks for everything at once, explain this, offer the single best change first and list the rest in order.
+2. **Give each change a card**, in plain language, with these parts: what the setting is; what it does on this quad now (with the current value, the firmware default and a number); why you suggest it (the evidence); what the pilot should feel; what will not change; the cost or risk; how sure you are; how to check it worked; how to undo it. Template and worked example: `references/blackbox-tuning.md`. Setting-by-setting facts: `references/tuning-explainers.md`.
+3. **Say what to expect on the next flight** and how you will both know whether it worked. Agree the keep or revert rule before the flight.
+4. **Say how sure you are.** Separate what was measured, what was estimated, what the firmware source says and what is a general rule. Published tuning numbers are for 5 inch quads; say so on any other size.
+5. **Respect the pilot's choices.** A setting away from the default is deliberate until they say otherwise; ask before changing it. If they rule a setting out, leave it out.
+6. **Read before writing.** Check the firmware version before touching D (`d_min_*` / `d_*` on 4.2 to 4.5, `d_*` / `d_max_*` on 2025.12 and later) and read the live value, range and default with `get <name>`.
+7. **Always name the next step.** List the candidates you did not pick and why, and after each result say what comes next. If the pilot reports a change made things worse, revert it first, then investigate.
+8. **Never propose lighter D-term filtering than the firmware default** without measured noise headroom in a log.
+9. **Write for the pilot.** Gloss every setting in one plain line the first time you name it, including in a revert block and in the list of alternatives. Give ratios, not decibels or phase. Name the figure that will show whether the change worked, with today's value. About five lines of evidence, then the card, then the order of what comes next: about 600 words in all.
+10. **A revert is a change too.** Say what should return, which figure shows it and what comes after.
+11. **Outcomes are predictions.** "This should make it steadier, and here is how we check" is honest; "this will fix it" is not.
 
 ## MCP integration — live FC
 
@@ -91,7 +110,7 @@ set dyn_notch_q = 300
 save
 ```
 
-Each block should include a brief comment explaining the rationale. Never give a wall of `set` commands without context — the user needs to understand what they're applying.
+Each block should include a brief comment explaining the rationale. Never give a wall of `set` commands without context: the user needs to understand what they're applying. For tuning changes the comment is not enough: give the full card described in "Recommending a tuning change".
 
 ### Diagnosing from symptoms
 
@@ -113,6 +132,8 @@ When a user shares a CLI diff, run `python -m scripts.parse_diff` on it to get s
 `parse_diff.py` also emits a `rates` block with the computed **max rotation rate (°/s)** per axis for each rate profile. Use it when the user asks about rates (see "Presenting rates and human-readable values" below).
 
 ### Analyzing a blackbox log
+
+**Getting the logs.** If the quad is connected, offer to fetch the logs yourself: after a yes, send the CLI command `msc` (MCP `cli_exec`, or the user types it in the Configurator CLI tab), then run `python -m scripts.fetch_logs`, which waits for the USB drive, copies the logs it does not already hold into `logs/<craft>/<date>/<time>/` (craft name from the log header) and ejects it. The quad stays in drive mode until the user unplugs it and plugs it in again; say so before sending `msc`. Details and fallbacks: `references/blackbox-tuning.md`, "Getting the logs off the quad".
 
 A `.bbl`/`.bfl` log is a **binary file** — you cannot read it as text. Always **run `python -m scripts.analyze_blackbox`** to decode it; never try to interpret the raw bytes directly or answer from the filename alone.
 
@@ -136,8 +157,27 @@ Workflow when a user shares a log:
 6. For **noise / FFT analysis**, use `python -m scripts.spectral_analysis <log.bbl>` (gyro) or `--signal dterm` (the D-term is the main noise path to the ESCs). It computes the Welch PSD per axis, auto-extracts frequency peaks, groups them into **harmonic series**, and diagnoses the source: a clean f0 + 2f0 + 3f0 family → **motor noise** (RPM filter); an isolated narrow peak → **frame resonance** (dynamic notch); a raised featureless floor → **broadband** (low-pass, never a notch). `--plot` adds a spectrogram.
 7. For **closed-loop frequency response (Bode) + a full guided tuning report**, when the log was recorded with the chirp generator (`debug_mode = CHIRP`), run `python -m scripts.chirp_analysis <log.bbl> --html report.html`. Pass several logs for a before/after overlay; `--lang en` for English, `--json` for machine output, `--history`/`--no-history` for the accumulated `chirp_history.json`. The self-contained bilingual HTML covers per-axis Bode + step response, gyro-noise PSD (raw vs filtered, motor-harmonic bands), spectrogram, throttle × frequency map, multi-pass overlay, and data-driven observations. Confirm chirp support first with `dump | grep chirp` (the `USE_CHIRP` build feature). **Never enable CHIRP on the ground** (bug betaflight/betaflight#15012). Full details — debug-mapping auto-detection, FRF method, coherence gate, phase margin, report panels: `references/chirp-tuning.md`.
 
+8. For **tuning decisions from an ordinary flight log** (the user wants the quad to fly better: propwash, wobble, snappier response), run `python -m scripts.flight_review <log.bbl>`. It reports the tune as logged beside the firmware defaults, where the quad wobbles by throttle band with the sticks still, the wobble after throttle-up (the propwash figure), motor headroom and the slowest motor's speed, D-term noise reaching the motors, stick tracking delay, and an estimate of the control loop with what-if predictions (`--whatif d=1.25`, `--whatif tpa_rate=35`, `--whatif dterm_lpf=150:300`). `--compare <older.bbl>` lists the settings that changed between two flights and the before and after figures. Then follow the session method below.
+
 → Full spectral_analysis invocation: `scripts/spectral_analysis.py --help`
 → Full step_response invocation, signal-quality flags, and the coherence warning to relay to users: `references/pid-tuning.md`
+
+## Guided tuning session from ordinary logs
+
+Trigger when the user shares a flight log and wants the quad to fly better, or comes back with a new log after a change. No chirp flight is needed.
+
+1. **Context**: firmware version, the quad, the goal in the pilot's words, anything they do not want changed, and which settings they have set away from default.
+2. **Evidence**: run `python -m scripts.flight_review <log.bbl>` and quote its numbers in plain terms.
+3. **Candidates**: match the evidence to a mechanism and list the settings that act on it (table in `references/blackbox-tuning.md`). Mechanical causes first.
+4. **One change**, presented as a card, with the alternatives you did not pick. Apply only after a yes (saving reboots the flight controller).
+5. **Flight brief**: what to fly so the next log can be compared, and what the pilot should feel.
+6. **Fetch the next log** from the quad when it is connected (`msc`, then `python -m scripts.fetch_logs`), or take the file the pilot shares.
+7. **Verdict** on the next log with `--compare`: keep, revert or step further, then name the next candidate. Keep a running table of changes tried and their results.
+
+Suggest a chirp flight only alongside a recommendation from the ordinary log, when margins need to be trusted or two or three single-change flights have not settled the question. Loop margins from an ordinary log are unvalidated estimates: use them to rank candidates, quote them only under "how sure I am", and build the case for a change on the measured figures (wobble by throttle, wobble after throttle-up, motor dither, tracking delay). Single worst moments show where to look; they are not evidence of a trend.
+
+→ Full method, evidence table, card template, verdict rules: `references/blackbox-tuning.md`
+→ What each setting is, does and costs: `references/tuning-explainers.md`
 
 ## Guided chirp tuning session (Sweep Studio)
 
@@ -197,7 +237,7 @@ Do not ask the user to pick a style — show both. Note that exact numeric conve
 
 ## Version awareness
 
-Default to **Betaflight 2025.12** conventions unless the user specifies otherwise. Check `references/version-changes.md` (fallback: `version-changes.md`) for differences with 4.5.x and 4.4.x. If the user is on 4.4 or older, suggest upgrading after the diagnostic, not before — old tunes don't translate cleanly across major versions.
+Read the firmware version from the log header, the diff or the live board whenever one is available, and use that version's setting names and defaults. Defaults move between releases (for example `d_max_gain` is 37 on 2025.12 and 0 on 2026.6), so prefer `get <name>` on the board over any table. Default to **Betaflight 2025.12** conventions only when the version is unknown. Check `references/version-changes.md` (fallback: `version-changes.md`) for differences with 4.5.x and 4.4.x. If the user is on 4.4 or older, suggest upgrading after the diagnostic, not before: old tunes don't translate cleanly across major versions.
 
 ## Working with Claude in Chrome on app.betaflight.com
 
@@ -261,6 +301,10 @@ Always invoke scripts from the skill root using the module form: `python -m scri
 
 ## Bundled resources
 
+- `references/blackbox-tuning.md`: guided tuning from ordinary flight logs: rules, session loop, evidence to candidates table, recommendation card template with a worked example, flight brief, verdict rules, how to read `flight_review`
+- `references/tuning-explainers.md`: per-setting explainers grounded in the firmware source (P/I/D, D max, TPA, D-term and gyro filters, RPM filter, dynamic idle, feedforward, RC smoothing, I-term relax, anti-gravity, sag compensation, thrust linearisation, mixer limits): what it is, mechanism, effect of raising or lowering, cost, how it shows in a log
+- `scripts/flight_review.py`: tuning evidence from an ordinary log: tune as logged against defaults, stick-still wobble by throttle, wobble after throttle-up, motor headroom, D-term noise, tracking delay, loop estimate with what-if predictions, before and after comparison of two logs
+- `scripts/fetch_logs.py`: copies blackbox logs from a flight controller in USB drive mode (after the CLI command `msc`) into `logs/<craft>/<date>/<time>/` and ejects the drive; standard library only
 - `references/chirp-session.md` — Guided chirp tuning session protocol: turn-based workflow (phase 1–4), decision rules table, output format templates, hard constraints
 - `references/chirp_metrics_reference.md` — Metric definitions and thresholds for chirp analysis: Ms, ϕm, Mt, grade bands, Bode fields
 - `references/arming-flags.md` — All arming prevention flags: codes, causes, fixes, common pitfalls

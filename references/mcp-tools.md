@@ -73,6 +73,20 @@ Never chain `set_*` + `save_config` without an explicit confirmation step. `save
 | `save_config` | None | Reboots the FC — warn the user |
 | `reboot_fc` | None | Use only when explicitly requested |
 
+## Fetching blackbox logs
+
+The server has no tool that reads logs off the flash, but the CLI can switch the flight controller into USB drive mode:
+
+```
+1. get_dataflash_summary        ← straight after connecting, before any CLI tool; usedSize 0 means no logs
+2. Ask for a yes: the quad reboots as a USB drive and stays one until it is power cycled
+3. cli_exec("msc")              ← the serial connection drops
+4. python -m scripts.fetch_logs ← waits for the drive, copies the logs, ejects
+5. User unplugs and replugs the quad; reconnect
+```
+
+Erasing the flash afterwards is a separate step with its own confirmation (`erase_blackbox_logs`, straight after a fresh connect). Details: `blackbox-tuning.md`, "Getting the logs off the quad".
+
 ## Error handling
 
 - Tool returns `{"error": "..."}` → report to user, do not continue writing.

@@ -2,7 +2,9 @@
 
 Use this file when the user asks for tuning advice — PIDs, filters, rates, feedforward. Diagnosis comes first; only recommend changes when the symptom is clear.
 
-> **Target version**: Betaflight 2025.12. Freestyle baseline values are for a 5" quad.
+> **Target version**: Betaflight 2025.12 and 2026.6. Freestyle baseline values are for a 5" quad and do not transfer to other sizes.
+>
+> Before recommending a change, read `tuning-explainers.md` (what each setting does and costs) and present it with the recommendation card in `blackbox-tuning.md`. When the pilot has a blackbox log, follow the session method in `blackbox-tuning.md`: one change per flight, chosen from evidence.
 
 ## Table of contents
 
@@ -40,14 +42,14 @@ For racing/general use, a simpler order works: stock PIDs → rates → FF → P
 
 ## VBat sag compensation
 
-Compensates motor output for voltage sag, giving consistent throttle feel throughout the battery pack.
+Gives a consistent throttle and PID feel through the battery pack. It works by holding power back on a full pack (about 17% of motor range at 100, about 12% at 70) and releasing it as voltage falls. Default is 0 (off), CLI range 0 to 150.
 
 ```
-set vbat_sag_lpf_period = 200   # 20-second averaging window
+set vbat_sag_lpf_period = 200   # Tenths of a second; smooths the voltage over about 3 s (default 2)
 set vbat_sag_compensation = 60  # Range 40–70 for freestyle; 90 for very consistent feel
 ```
 
-⚠️ `vbat_sag_compensation = 100` pushes motors hard at low voltage and can damage packs chemically. Stay ≤ 70 for freestyle, ≤ 90 as an upper limit.
+⚠️ At high values the quad keeps its full-pack feel until the cells are nearly empty, so the pilot loses sag as a cue to land and can over-discharge the pack. Stay ≤ 70 for freestyle, ≤ 90 as an upper limit, and watch the voltage readout.
 
 ## PID tuning
 
@@ -56,39 +58,41 @@ set vbat_sag_compensation = 60  # Range 40–70 for freestyle; 90 for very consi
 - **P (Proportional)**: how hard the FC corrects toward the setpoint. Too low = soft/mushy; too high = high-frequency oscillation on hard cornering.
 - **I (Integral)**: holds the craft at setpoint under sustained load (wind, payload). Too low = drift; too high = bounce-back when stopping a maneuver.
 - **D / Derivative**: base damping in smooth flight, opposes change. Too low = bouncy/overshoot; too high = hot motors, propwash worse, noise.
-- **D_max**: peak D value applied during fast stick inputs. D rises from Derivative toward D_max when you flip fast, then drops back for straight-line flight. Set `d_max_roll = d_roll` (equal) to disable dynamic D and get a fixed D value (recommended for freestyle consistency).
-- **F (Feedforward)**: anticipates stick input, drives output ahead of P. No oscillation cost. Too high = twitchy/overshoot on stick inputs.
+- **D_max**: peak D value. D rises from the base toward D_max on fast stick movement (`d_max_advance`) and, if `d_max_gain` is above 0, on fast movement of the quad itself. On 2026.6 `d_max_gain` defaults to 0, so a disturbance with the sticks still gets base D only. Set `d_max_roll = d_roll` (equal) to disable dynamic D and get a fixed D value (recommended for freestyle consistency).
+- **F (Feedforward)**: anticipates stick input, drives output ahead of P. It does not affect loop stability, but it passes link noise and thumb shake to the motors. Too high = twitchy/overshoot on stick inputs.
 
-In 2025.12: `d_roll` = base D, `d_max_roll` = peak D. This is reversed from 4.5 naming — do not paste PID diffs between versions.
+In 2025.12 and later: `d_roll` = base D, `d_max_roll` = peak D. On 4.2 to 4.5 the base is `d_min_roll` and `d_roll` is the peak. Check the firmware version before writing D values, and do not paste PID diffs between versions.
 
 ### How to bump
 
-Change one axis (pitch or roll) at a time, ±5 at a time, fly a quick test, compare. Yaw last. Use PID profile switching (3-way AUX) to A/B/C in flight.
+Change one thing at a time, fly a quick test, compare. Yaw last. A step of 10 to 25 percent is large enough to feel; ±5 points is the smallest worth flying. To compare two variants on the same day, put each in its own PID profile and fly one pack on each.
 
 ## TPA
 
-Throttle PID Attenuation — reduces P and D above a throttle threshold to prevent high-throttle oscillations.
+Throttle PID Attenuation reduces D (and P as well in `tpa_mode = PD`) above a throttle threshold, because noise and motor response both rise with RPM. The default mode cuts D only. Defaults are `tpa_rate = 65` and `tpa_breakpoint = 1350`: D is untouched up to 35% throttle and falls to 35% of its value at full throttle.
 
 ```
-set tpa_rate = 0.45       # How much to reduce (0.40–0.50 for freestyle)
-set tpa_breakpoint = 1650 # Throttle value where reduction begins (1600–1750)
+set tpa_rate = 45         # Percent removed at full throttle, integer 0 to 100 (40 to 50 for 5" freestyle)
+set tpa_breakpoint = 1650 # Throttle value where reduction begins (1600 to 1750 for 5" freestyle)
 ```
 
-Only apply TPA after PID tuning is done at normal throttle. If oscillations persist above TPA breakpoint, also consider `thrust_linear`:
+A lower `tpa_rate` keeps more damping at high throttle at the cost of more D noise there. If stick-still wobble grows with throttle, TPA is the first place to look. `tpa_rate` changes nothing below the breakpoint (a separate low-throttle cut, `tpa_low_rate`, acts below 5% throttle until throttle is first raised).
+
+`thrust_linear` acts on the same problem from the other side: it strengthens corrections at low motor output and weakens them at high output.
 
 ```
-set thrust_linear = 20    # 20–40% is enough; no effect above mid-throttle
+set thrust_linear = 20    # Corrections about 1.24x near idle and 0.84x near full output
 ```
 
 ## Anti-gravity
 
-Temporarily boosts I during rapid throttle changes (punch, powerloop) to prevent attitude shift.
+Temporarily boosts I and P on roll and pitch during rapid throttle changes (punch, powerloop) to prevent attitude shift.
 
 ```
-set anti_gravity_gain = 3.5   # Default; range 3.5–5 for freestyle
+set anti_gravity_gain = 80   # Default on 2026.6; CLI range 0 to 250, 0 = off
 ```
 
-Higher values = more I boost during throttle chops. Increase if the craft pitches or rolls during fast throttle transitions.
+Higher values = more boost during throttle punches and chops. Increase if the craft pitches or rolls during fast throttle transitions; too high and it can wobble during them.
 
 ## iterm_relax
 
@@ -108,15 +112,15 @@ If bounce-back persists, lower `iterm_relax_cutoff` before touching I.
 
 ## Dynamic idle
 
-Maintains minimum motor RPM at zero throttle to prevent desyncs and improve low-throttle response. Requires bidirectional DSHOT.
+Holds the slowest motor at or above a target RPM in place of a fixed idle floor, to prevent desyncs and improve low-throttle response. Requires bidirectional DSHOT. Off by default (`dyn_idle_min_rpm = 0`).
 
 ```
 set dshot_bidir = ON
-set motor_poles = 14          # Verify against your motor spec (critical for RPM filter)
-set dynamic_idle_min_rpm = 35 # Roughly 3000–4000 RPM depending on poles; start at 35
+set motor_poles = 14          # Verify against your motor spec (critical for RPM filter and dynamic idle)
+set dyn_idle_min_rpm = 35     # Hundreds of RPM (35 = 3500 RPM). 30 to 40 is the official figure for a 5" quad
 ```
 
-⚠️ When using dynamic idle, set `transient_throttle_limit = 0`.
+Higher values give quicker spool-up and better stability at zero throttle, at the cost of weaker braking, a floatier feel and less inverted hang time. There is no sourced value for other prop sizes: step by 5 to 10 and judge from the log and the feel.
 
 ## Filter tuning
 
@@ -124,10 +128,10 @@ Two filter chains: **gyro** (raw sensor) and **D-term** (after D calculation). B
 
 ### Gyro lowpass
 
-In 2025.12, biquad is removed from the gyro path. Use PT1, PT2, or PT3 types. With RPM filtering active, the gyro LPF can be set very high (or disabled at 0) because the RPM notches handle motor-frequency noise.
+The filter types are PT1, BIQUAD, PT2 and PT3; PT1 is the default and the lightest on delay. With RPM filtering active, the gyro LPF can be set very high (or disabled at 0) because the RPM notches handle motor-frequency noise.
 
 ```
-set gyro_lpf1_static_hz = 0      # Disable static LPF1 when using RPM filter
+set gyro_lpf1_static_hz = 250    # Ignored while gyro_lpf1_dyn_min_hz is above 0
 set gyro_lpf1_dyn_min_hz = 250
 set gyro_lpf1_dyn_max_hz = 500
 set gyro_lpf2_static_hz = 500    # Light anti-aliasing
@@ -135,10 +139,14 @@ set gyro_lpf2_static_hz = 500    # Light anti-aliasing
 
 ### D-term lowpass
 
+Firmware defaults are a dynamic filter from 75 to 150 Hz plus a second filter at 150 Hz. Higher cutoffs let D act with less delay but pass more noise to the motors.
+
 ```
-set dterm_lpf1_dyn_min_hz = 100
+set dterm_lpf1_dyn_min_hz = 100   # Lighter than default: only with measured noise headroom
 set dterm_lpf1_dyn_max_hz = 200
 ```
+
+⚠️ Do not go lighter than the defaults unless a log shows low D-term noise and the motors come down cool. Too little D-term filtering can overheat motors.
 
 ### Dynamic notch
 
@@ -147,10 +155,10 @@ Tracks frame resonances and motor harmonics not covered by the RPM filter.
 ```
 set dyn_notch_count = 1     # Start with 1 for a clean 5" freestyle build
 set dyn_notch_q = 250       # Higher Q = narrower notch
-set dyn_notch_min_hz = 200  # Never set below 150; ≥200 recommended
+set dyn_notch_min_hz = 100  # Default 100, range 20 to 250
 ```
 
-If motors run hot or audio shows high-frequency whine, tighten filters (lower max_hz). If craft feels laggy on a clean build, open filters (raise min_hz).
+If motors run hot or audio shows high-frequency whine, tighten the gyro and D-term lowpass filters (lower their `dyn_max_hz`). If the craft feels laggy on a clean build, open them (raise `dyn_min_hz`). These apply to the lowpass settings above, not to the dynamic notch.
 
 ### RPM filter
 
@@ -159,8 +167,8 @@ Requires bidirectional DSHOT. Tracks motor frequencies precisely.
 ```
 set dshot_bidir = ON
 set motor_poles = 14              # Check your motor spec — wrong value → wrong filter frequencies
-set rpm_filter_min_hz = 80        # Default
-set rpm_filter_fade_range_hz = 50 # Default — smooth transition at low throttle
+set rpm_filter_min_hz = 100       # Default
+set rpm_filter_fade_range_hz = 50 # Default: notches fade in between 100 and 150 Hz
 ```
 
 ⚠️ `motor_poles` is critical. Most 5" motors have 14 magnets; verify on your specific motor.
@@ -186,34 +194,31 @@ FF makes the craft follow stick inputs without lag — the FC predicts where the
 
 ```
 set feedforward_transition = 0       # 0 = full FF everywhere (general/racing)
-                                     # 0.9–1 for freestyle (smooth center, full FF at edge)
-set feedforward_averaging = AVG_2    # 2_POINT smoothing of FF signal
-set feedforward_smooth_factor = 25   # Starting point; see RC smoothing section for link-specific values
-set feedforward_jitter_factor = 7    # Suppress noise from RC link (default)
+                                     # 90 to 100 for freestyle (smooth center, full FF at edge); integer 0 to 100
+set feedforward_averaging = 2_POINT  # OFF, 2_POINT, 3_POINT, 4_POINT
+set feedforward_smooth_factor = 65   # Default; range 0 to 95, higher = smoother
+set feedforward_jitter_factor = 7    # Default; range 0 to 20, higher = less FF on small slow stick moves
 set feedforward_boost = 15           # Extra kick on stick acceleration
 ```
 
 For freestyle: set `f_roll`, `f_pitch`, `f_yaw` to 90–100. For general use, bump from stock +20 if response feels laggy.
 
-⚠️ `feedforward_jitter_factor` and `feedforward_smooth_factor` serve overlapping purposes — do not use both at high values simultaneously.
+⚠️ More feedforward makes the quad follow the sticks more closely, including link noise and thumb shake: it feels twitchier. To find out whether twitches come from feedforward, fly once with F at zero.
+
+⚠️ `feedforward_jitter_factor` and `feedforward_smooth_factor` serve overlapping purposes; do not use both at high values simultaneously.
 
 ## RC smoothing
 
-Reduces step noise from the RC link. The correct value depends on link frequency.
+Reduces step noise from the RC link. `rc_smoothing` is an ON/OFF switch; the amount is set by `rc_smoothing_auto_factor` (default 30, CLI range 0 to 250). The filter cutoff in auto mode is `link rate x 1.5 / (1 + auto_factor / 10)`, so the same factor gives a lower cutoff on a slower link.
 
 ```
-set rc_smoothing = 20                  # Freestyle default; 60–120 for cinematic/gimbal work
-
-# For 250 Hz links (e.g. FrSky, older CRSF):
-set feedforward_smooth_factor = 40
-
-# For 500 Hz links (ELRS 500Hz, faster CRSF):
-set feedforward_smooth_factor = 65
+set rc_smoothing_auto_factor = 20      # Sharper than default; 60 and above for cinematic work
 
 # For cinematic / HD stabilizer:
-set rc_smoothing_setpoint_cutoff = 10
-set rc_smoothing_feedforward_cutoff = 10
+set rc_smoothing_setpoint_cutoff = 10  # Manual cutoff in Hz; 0 = auto
 ```
+
+A higher factor is smoother and adds stick delay. A lower one is sharper and lets more link noise through, which feels twitchier. On 2026.6 feedforward shares the setpoint cutoff and has no cutoff setting of its own.
 
 ## Freestyle baseline (5")
 
@@ -238,17 +243,17 @@ set i_yaw = 95
 set d_yaw = 0
 
 # FF
-set feedforward_roll = 95
-set feedforward_pitch = 95
-set feedforward_yaw = 95
-set feedforward_transition = 95  # 0.9–1 as integer in firmware
+set f_roll = 95
+set f_pitch = 95
+set f_yaw = 95
+set feedforward_transition = 95  # Percent of stick travel, integer
 
 # TPA
 set tpa_rate = 45
 set tpa_breakpoint = 1650
 
 # Anti-gravity
-set anti_gravity_gain = 4
+set anti_gravity_gain = 80       # Firmware default on 2026.6
 
 # Iterm relax
 set iterm_relax = RPY
@@ -256,14 +261,13 @@ set iterm_relax_type = SETPOINT
 set iterm_relax_cutoff = 15
 
 # Dynamic idle
-set dynamic_idle_min_rpm = 35
-set transient_throttle_limit = 0
+set dyn_idle_min_rpm = 35
 
 # RC smoothing
-set rc_smoothing = 20
+set rc_smoothing_auto_factor = 20
 ```
 
-These are starting points, not final values. Always fly with stock PIDs first and verify the build is mechanically sound.
+These are starting points for a 5" quad, not final values, and they do not transfer to other sizes. Always fly with stock PIDs first and verify the build is mechanically sound.
 
 ## Symptom map
 
@@ -273,13 +277,13 @@ These are starting points, not final values. Always fly with stock PIDs first an
 | Slow, soft, mushy | P too low or FF too low → raise FF first |
 | Hot motors, especially after a flight | D too high or filters too open → tighten D-term filter, lower D 5 |
 | Bounce-back when stopping a flip | I too high or `iterm_relax_cutoff` too high → lower relax cutoff first |
-| Propwash on descent | D too low, or filters too tight → raise D 5, open D-term filter |
-| Twitchy on stick inputs | FF too high → lower F 20 |
+| Propwash on descent | Too little damping at low throttle → raise D if the log shows noise headroom; on 2026.6 consider `d_max_gain` above 0; consider `dyn_idle_min_rpm` or `thrust_linear`. TPA does not act here. Opening the D-term filter is a last resort (see the warning above) |
+| Twitchy on stick inputs | FF too high or RC smoothing too low → lower F 20, or raise `rc_smoothing_auto_factor` |
 | Drift in wind | I too low → raise I 10 |
 | Yaw spin-out on punchout | yaw I too low → raise i_yaw 20 |
 | Attitude shift during throttle punch | Anti-gravity too low → raise anti_gravity_gain |
-| Oscillations only at high throttle | TPA not set → add tpa_rate 0.40–0.50 |
-| Desyncs at low throttle | Dynamic idle not configured → enable bidirDSHOT + dynamic_idle_min_rpm |
+| Wobble only at high throttle | TPA removes too much D there (default `tpa_rate` 65) → lower `tpa_rate` by 15 to 30. If it is fast, fine buzzing instead, there is too much D or P at high throttle → raise `tpa_rate` |
+| Desyncs at low throttle | Dynamic idle not configured → enable bidirDSHOT + `dyn_idle_min_rpm` |
 | Jello in video, FPV looks clean | Soft camera mount — not a tune issue |
 | Jello in FPV AND camera | Real vibration → mechanical issue, balance props, check motor bell |
 

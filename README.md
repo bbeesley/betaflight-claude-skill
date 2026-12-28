@@ -249,6 +249,30 @@ python -m scripts.spectral_analysis log.bbl --csv spectra.csv
 
 Diagnosis: a clean `f0 + 2·f0 + 3·f0` family → **motor noise** (RPM filter); an isolated narrow peak → **frame resonance** (dynamic notch); a raised featureless floor → **broadband** noise (low-pass, never a notch).
 
+## Tuning from an ordinary flight log
+
+`scripts/flight_review.py` turns any freestyle or cruising log into evidence for a tuning decision. No chirp or test pattern is needed.
+
+```bash
+# Tune as logged, wobble by throttle, wobble after throttle-up, motor headroom, noise, loop estimate
+python -m scripts.flight_review log.bbl
+
+# Predict candidate changes before flying them
+python -m scripts.flight_review log.bbl --whatif d=1.25 --whatif tpa_rate=35 --whatif dterm_lpf=150:300
+
+# After a change: which settings differ between two flights, and what moved
+python -m scripts.flight_review new.bbl --compare old.bbl
+```
+
+The skill uses it to run a guided session: one change per flight, each explained before it is applied (what the setting is, what it does on this quad, why it is suggested, what the pilot should feel, what it costs, how to undo it) and judged on the next log. The method is in `references/blackbox-tuning.md` and the per-setting explanations in `references/tuning-explainers.md`. Stability margins from an ordinary log are estimates; a chirp log is needed for figures to rely on.
+
+With the quad plugged in, the skill can fetch the logs itself. The CLI command `msc` reboots the flight controller as a USB drive (it stays that way until it is unplugged and plugged in again), and then:
+
+```bash
+# Wait for the drive, copy new logs into logs/<craft>/<date>/<time>/, eject
+python -m scripts.fetch_logs
+```
+
 
 ## Setup wizard
 
@@ -339,6 +363,8 @@ The runner exits with code 0 if all evals pass, 1 if any fail (CI-friendly).
 │   ├── cli-commands.md       Betaflight CLI command reference (2025.12)
 │   ├── parameters.md         `set` parameters with safe ranges
 │   ├── pid-tuning.md         PID, filter, rates, and step-response tuning guide
+│   ├── blackbox-tuning.md    Guided tuning from ordinary logs: one explained change per flight
+│   ├── tuning-explainers.md  What each tuning setting is, does and costs (from firmware source)
 │   ├── chirp-tuning.md       Chirp frequency-response method (Bode + coherence)
 │   ├── configuration.md      Configurator tab navigation + all doc URLs
 │   ├── troubleshooting.md    Symptom-to-cause map
@@ -355,6 +381,8 @@ The runner exits with code 0 if all evals pass, 1 if any fail (CI-friendly).
 │   ├── blackbox_presenter.py Human-readable scaling + enum decoding
 │   ├── step_response.py      Closed-loop step response — thin wrapper over betaflight-chirp-core
 │   ├── spectral_analysis.py  Noise spectrum / FFT peaks + harmonics — thin wrapper over betaflight-chirp-core
+│   ├── flight_review.py      Tuning evidence from an ordinary log, what-if predictions, before and after
+│   ├── fetch_logs.py         Copy blackbox logs from a flight controller in USB drive mode (CLI `msc`)
 │   ├── chirp_analysis.py     Chirp Bode + throttle resonance map + HTML report — thin wrapper over betaflight-chirp-core
 │   ├── run_evals.py          Automated eval runner (Claude API + judge model)
 │   ├── selftest.py           Stdlib-only smoke test for the scripts

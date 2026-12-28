@@ -44,6 +44,9 @@ test_*.txt
 *.bfl
 !evals/sample_diff.txt
 
+# Blackbox logs fetched by scripts/fetch_logs.py: logs/<craft>/<date>/<time>/
+logs/
+
 # Generated chirp artefacts (history is rebuilt each run; reports are per-run output).
 # scripts/full_report.html is the committed live example and is force-added at commit time.
 chirp_history.json

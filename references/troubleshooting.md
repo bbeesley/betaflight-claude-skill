@@ -45,7 +45,7 @@ Symptom-to-cause map for diagnosing Betaflight builds. Use this when the user de
 - **No motors spin**: ESC not getting signal. Check `motor_pwm_protocol`, ESC firmware, motor wiring continuity.
 - **Some motors spin, others don't**: Bad solder joint, dead ESC, or wrong motor mapping (`resource MOTOR x`).
 - **All motors spin, no lift**: Props upside down, props on wrong motors (motor 1 should spin opposite of motor 2, etc.).
-- **Motor desync (RPM glitches at full throttle)**: Lower `motor_pwm_protocol` to DSHOT300, raise `idle_min_rpm` to 30.
+- **Motor desync (RPM glitches at full throttle)**: Lower `motor_pwm_protocol` to DSHOT300, raise `dyn_idle_min_rpm` (30 to 40 on a 5" quad; needs bidirectional DSHOT) or `motor_idle`.
 
 ## Flips on takeoff
 
@@ -66,11 +66,12 @@ Almost always one of:
 |------|-----------|--------------|
 | All the time, hover | Low (slow wobble) | P too low, or loose motors/props |
 | Hard cornering | High (rapid shake) | P too high, or filters too open |
-| Descent (propwash) | Mid (chop chop chop) | D too low, or D-term filter too tight |
-| After a flip stops | Bounce-back | I too high |
-| Random twitches | Any | RC noise → check `rc_smoothing`, RX signal |
+| Descent (propwash) | Mid (chop chop chop) | Too little damping at low throttle: D too low, motors turning too slowly at idle, or heavy D-term filtering |
+| High throttle only | Mid | TPA removing too much D (default `tpa_rate` 65) |
+| After a flip stops | Bounce-back | I too high, or `iterm_relax_cutoff` too high |
+| Random twitches | Any | RC noise → check `rc_smoothing_auto_factor`, feedforward, RX signal |
 
-See `pid-tuning.md` for fixes.
+See `pid-tuning.md` for fixes and `tuning-explainers.md` for what each setting does. If the user can share a blackbox log, do not guess from the table: follow `blackbox-tuning.md`.
 
 ## Drift / poor angle hold
 
@@ -89,7 +90,7 @@ Touch motors immediately after a 3-minute flight:
 Causes (ranked):
 
 1. **D too high** — lower by 5-10 increments
-2. **D-term filter too open** — lower `dterm_lowpass_dyn_max_hz` by 50
+2. **D-term filter too open or off**: restore the defaults (`dterm_lpf1_dyn_min_hz` 75, `dterm_lpf1_dyn_max_hz` 150, `dterm_lpf2_static_hz` 150), or lower `dterm_lpf1_dyn_max_hz` by 50
 3. **Mechanical vibration** — driving filters to overcompensate; check props, motors, frame
 4. **Motors undersized for build weight** — measure thrust-to-weight, should be >4:1 for freestyle
 5. **ESC firmware outdated** — BLHeli_S → BlueJay, AM32 fixes many efficiency issues

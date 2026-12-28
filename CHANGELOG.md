@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.2.0-0.4.0).
 
 ### Fixed
+- Reference tables corrected against the 2026.6.2 firmware source and a board
+  running it: PID and D max defaults, `tpa_rate` as an integer percent with
+  D-only mode as the default, `anti_gravity_gain` (80, not 3.5), `motor_idle`
+  (550, not 5.5), filter defaults and ranges, `rc_smoothing_auto_factor` range,
+  and setting names that do not exist on 2026.6
+  (`dynamic_idle_min_rpm`, `transient_throttle_limit`, `feedforward_roll`,
+  `rc_smoothing_feedforward_cutoff`, `idle_min_rpm`, `dterm_lowpass_dyn_max_hz`).
 - Manual-clone install docs: the `betaflight-chirp-core` pin is no longer written
   by hand in three places that had drifted apart (README prose said 0.1.6, the
   README `pip install` line said 0.1.7, `pyproject.toml` said 0.1.8). The version
@@ -33,6 +40,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distribution found`, which reads as a missing PyPI release (#11).
 
 ### Added
+- Guided tuning from ordinary flight logs. `scripts/flight_review.py` reports
+  the tune as logged beside the firmware defaults, stick-still wobble by
+  throttle, wobble after throttle-up, motor headroom, D-term noise in the motors,
+  stick tracking delay and an estimate of the control loop, predicts candidate
+  changes (`--whatif`) and compares two flights (`--compare`).
+  `references/blackbox-tuning.md` sets out the session: one change per flight,
+  each presented as a card (what the setting is, what it does on this quad, why
+  it is suggested, what the pilot should feel, cost, confidence, how to check,
+  how to undo) and judged on the next log. `references/tuning-explainers.md`
+  explains each tuning setting from the 2026.6.2 firmware source. SKILL.md
+  gains the matching rules, five evals cover them, and the self-test runs the
+  review on a simulated flight.
+- `scripts/fetch_logs.py` copies blackbox logs off a flight controller that has
+  been put into USB drive mode with the CLI command `msc`, into
+  `logs/<craft>/<date>/<time>/` (ignored by git), skipping logs already held,
+  and ejects the drive. The skill offers this when the quad is connected, after
+  a yes, and says that the quad needs a power cycle afterwards.
 - `scripts/_core_import.py` — stdlib-only import guard used by the four analysis
   CLIs and the self-test. A missing compute core now explains whether the cause is
   an interpreter older than 3.10 (uninstallable) or a plain missing install, instead
