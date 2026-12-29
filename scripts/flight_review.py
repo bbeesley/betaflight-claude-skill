@@ -13,6 +13,7 @@ Usage:
     python -m scripts.flight_review <log.bbl> --whatif d=1.25 --whatif tpa_rate=35
     python -m scripts.flight_review <log.bbl> --whatif p=1.2,d=1.4 --whatif dterm_lpf=150:300
     python -m scripts.flight_review <log.bbl> --json
+    python -m scripts.flight_review <log.bbl> --event 99.3 --axis roll
 
 What-if keys: p, i, d (gain multipliers), tpa_rate (percent), tpa_breakpoint
 (1000-2000), dterm_lpf (extra PT1 stages, cut-offs in Hz separated by ':').
@@ -45,6 +46,8 @@ MIN_PUNCHES = 3
 RELIABLE_COHERENCE = 0.3
 WINDOW_S = 0.5
 MIN_WINDOWS = 8
+TRUST_STILL_WINDOWS = 40
+EVENT_STEP_MS = 10
 # (blackbox header key, CLI name, default on Betaflight 2025.12 and later)
 TUNE_KEYS = (
     ("rollPID", "p_roll, i_roll, d_roll", [45, 80, 30]),
@@ -591,7 +594,60 @@ def observations(log, r):
             share = f"{tr['active_pct']}% of the flight" if tr else "under 1.5 s in total"
             out.append(f"Little stick activity on {ax} ({share}): its loop estimate and tracking figures "
                        "rest on thin data.")
+    for ax, loop in r["loop"].items():
+        if loop.get("distrust"):
+            out.append(f"The {ax} loop estimate is not trustworthy in this log ({'; '.join(loop['distrust'])}): "
+                       "leave it and its what-if rows out of the case for any change.")
     return out
+
+
+def _loop_distrust(entry):
+    """Reasons the as-flown loop estimate cannot be used to rank changes; empty if none."""
+    reasons = []
+    still = entry["windows"]["still"]
+    if still < TRUST_STILL_WINDOWS:
+        reasons.append(f"only {still} stick-still windows (want {TRUST_STILL_WINDOWS})")
+    flown = entry["scenarios"][0]["at"].values()
+    if not any(m.get("crossover_hz") for m in flown):
+        reasons.append("no crossover found at any throttle")
+    return reasons
+
+
+def event_window(log, t_s, axis, span_s=0.4):
+    """Raw traces around one moment, one row per EVENT_STEP_MS, time as in worst_moments."""
+    rel = log.t - log.t[0]
+    if not 0 <= t_s <= rel[-1]:
+        sys.exit(f"error: --event {t_s} is outside the log (0 to {rel[-1]:.1f} s)")
+    step = max(1, int(round(EVENT_STEP_MS * log.fs / 1000.0)))
+    sel = np.flatnonzero(np.abs(rel - t_s) <= span_s)[::step]
+    rows = []
+    for i in sel:
+        row = {"t_s": round(float(rel[i]), 3),
+               "throttle_pct": round(float(log.throttle[i]), 1),
+               "setpoint_dps": round(float(log.setpoint[i, axis])),
+               "gyro_dps": round(float(log.gyro[i, axis])),
+               **{k: round(float(log.term(k, axis)[i])) for k in "PIDF"},
+               "motors_pct": [round(float((m - log.motor_floor) / log.motor_span * 100))
+                              for m in log.motors[i]]}
+        row["error_dps"] = row["gyro_dps"] - row["setpoint_dps"]
+        if log.slowest_rpm is not None:
+            row["slowest_rpm"] = round(float(log.slowest_rpm[i]), -1)
+        if log.vbat is not None:
+            row["vbat"] = round(float(log.vbat[i]), 2)
+        rows.append(row)
+    return {"file": log.path, "t_s": t_s, "axis": AXES[axis], "span_s": span_s, "rows": rows}
+
+
+def _print_event(ev):
+    print(f"== {Path(ev['file']).name}: {ev['axis']} around {ev['t_s']} s"
+          f" (+/- {ev['span_s']} s, one row per {EVENT_STEP_MS} ms)")
+    print("   time    thr%  setpt   gyro  error     P     I     D     F   motors % of range   slowest rpm  volts")
+    for r in ev["rows"]:
+        motors = " ".join(f"{m:3d}" for m in r["motors_pct"])
+        rpm = f"{r['slowest_rpm']:8.0f}" if "slowest_rpm" in r else "     n/a"
+        volts = f"{r['vbat']:5.2f}" if "vbat" in r else "  n/a"
+        print(f"   {r['t_s']:7.3f} {r['throttle_pct']:5.1f}  {r['setpoint_dps']:5d}  {r['gyro_dps']:5d}  {r['error_dps']:5d}"
+              f" {r['P']:5d} {r['I']:5d} {r['D']:5d} {r['F']:5d}   {motors:17s}   {rpm}     {volts}")
 
 
 def review(log, whatifs):
@@ -630,6 +686,8 @@ def review(log, whatifs):
                 "label": label,
                 "at": {name: predict(ident, sc, thr)
                        for name, thr in (("hover", 25), ("75% throttle", 75), ("full throttle", 100))}})
+        entry["distrust"] = _loop_distrust(entry)
+        entry["trusted"] = not entry["distrust"]
         out["loop"][ax] = entry
     out["observations"] = observations(log, out)
     return out
@@ -713,6 +771,9 @@ def _print_review(r):
             print(f"   not measured: {loop['error']}")
             continue
         print(f"   from {loop['windows']['still']} stick-still and {loop['windows']['active']} stick-active windows")
+        if not loop.get("trusted", True):
+            print(f"   NOT TRUSTWORTHY: {'; '.join(loop['distrust'])}."
+                  "\n   Do not use this table or its what-if rows to rank changes.")
         print("   Hz   controller gain  phase lead  D phase   plant gain  plant phase  coherence")
         for c in loop["controller"]:
             flag = "" if c["coherence"] >= RELIABLE_COHERENCE else "  (weak)"
@@ -781,6 +842,10 @@ def _print_compare(old, new, log_old, log_new):
     for ax in AXES[:2]:
         lo, ln = old["loop"].get(ax, {}), new["loop"].get(ax, {})
         if "scenarios" in lo and "scenarios" in ln:
+            if not (lo.get("trusted", True) and ln.get("trusted", True)):
+                which = "new" if not ln.get("trusted", True) else "old"
+                print(f"   {ax} loop estimate: not compared (not trustworthy in the {which} log)")
+                continue
             for where in ("hover", "75% throttle", "full throttle"):
                 a, b = lo["scenarios"][0]["at"][where], ln["scenarios"][0]["at"][where]
                 weak = "low" in (a.get("confidence"), b.get("confidence"))
@@ -799,9 +864,21 @@ def main():
                     help="predict a candidate change (repeatable)")
     ap.add_argument("--session", type=int, default=None, metavar="N")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--event", type=float, metavar="SECONDS",
+                    help="print raw traces around one moment (time as in the worst moments table)")
+    ap.add_argument("--axis", choices=AXES, default="roll", help="axis for --event (default roll)")
+    ap.add_argument("--span", type=float, default=0.4, metavar="SECONDS",
+                    help="half-width of the --event window (default 0.4)")
     args = ap.parse_args()
 
     log = Log(args.input, args.session)
+    if args.event is not None:
+        ev = event_window(log, args.event, AXES.index(args.axis), args.span)
+        if args.json:
+            print(json.dumps(ev, indent=2))
+        else:
+            _print_event(ev)
+        return
     result = review(log, args.whatif)
     older = older_log = None
     if args.compare:

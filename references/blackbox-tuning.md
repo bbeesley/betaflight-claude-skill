@@ -73,7 +73,10 @@ Run the review. It needs no special flight.
 python -m scripts.flight_review <log.bbl>
 python -m scripts.flight_review <new.bbl> --compare <old.bbl>
 python -m scripts.flight_review <log.bbl> --whatif tpa_rate=35 --whatif d=1.25
+python -m scripts.flight_review <log.bbl> --event 99.3 --axis roll
 ```
+
+`--event` prints setpoint, gyro, the P, I, D and F terms, each motor and the slowest motor's speed every 10 ms around one moment (time as in the worst moments table; `--span` sets the half-width, default 0.4 s). Use it on the twitches the pilot reports before naming a cause: it shows whether a kick is a ring at the loop's own frequency, a motor slowed almost to a stop, or a stick move.
 
 Add `python -m scripts.spectral_analysis <log.bbl>` when noise is the question and `python -m scripts.step_response <log.bbl> --bandpass --active-only` when the complaint is overshoot or bounce at the end of stick moves (indicative on an ordinary log: it needs sharp stick moves to work from). See [Reading flight_review](#reading-flight_review) for what each section means and how far to trust it.
 
@@ -113,7 +116,7 @@ Rank the candidates and pick one:
 4. Is it reversible in one line, and is the step large enough to feel but small enough to be safe? Use the working steps in `tuning-explainers.md`.
 5. Does it touch something the pilot ruled out or set on purpose? Then it is not a candidate until they say so.
 
-Run `--whatif` for the front runners when the review supports it (P, I, D, TPA and D-term lowpass). Use the result to rank candidates against each other, not as a promise.
+Run `--whatif` for the front runners when the review supports it (P, I, D, TPA and D-term lowpass). Use the result to rank candidates against each other, not as a promise. The predictions have missed: on a 2.5 inch quad, D +20% was predicted to cut the roll disturbance peak at 75% throttle from x2.15 to x1.78, and the next flight showed no change in measured wobble. Say so when a what-if is part of the case. Skip the what-if rows when the review marks the loop estimate NOT TRUSTWORTHY.
 
 Present the choice and, in a line or two each, the candidates you did not pick and why. The pilot may prefer one of those, and seeing them shows what comes next.
 
@@ -248,7 +251,8 @@ Offer it alongside a recommendation from the ordinary log, never in place of one
 | Wobble after throttle-up | Wobble in the half second after throttle rises from under 15% with the sticks still, against ordinary stick-still flight | Measured. The figure to track for propwash. Needs three such throttle-ups; says nothing about shake at the end of a flip or turn |
 | Worst stick-still moments | The six largest wobble bursts, their frequency, what throttle did in the 0.3 s before and how slowly the slowest motor was turning | Single events. Use them to find places to look at, never as the figure to check a change against |
 | Stick tracking | Delay and error between stick command and rotation | Measured, on the parts of the flight with stick movement |
-| Loop estimate | Controller response (measured from the logged P, I and D terms) and airframe response (estimated from stick movements), giving crossover, phase margin and disturbance peak; what-if rows | Unvalidated on ordinary logs. It may help rank candidates against each other. Rows marked weak or with a `?` rest on little stick energy. Put it under "How sure I am", never under "Why I suggest it". Only a chirp log gives margins to rely on |
+| Loop estimate | Controller response (measured from the logged P, I and D terms) and airframe response (estimated from stick movements), giving crossover, phase margin and disturbance peak; what-if rows | Unvalidated on ordinary logs. It may help rank candidates against each other. Rows marked weak or with a `?` rest on little stick energy. Marked NOT TRUSTWORTHY (fewer than 40 stick-still windows, or no crossover at any throttle): ignore it, and `--compare` skips it. Put it under "How sure I am", never under "Why I suggest it". Only a chirp log gives margins to rely on |
+| Event window (`--event`) | Raw traces every 10 ms around one moment | Measured. One event; use it to see what a twitch is, not how often it happens |
 | Before and after | Setting differences and the same figures for two logs | Measured, subject to how alike the flights were |
 
 Terms to explain when you use them: **phase margin** is how far the control loop is from sustained oscillation; under about 30 degrees a knock tends to ring. **Disturbance peak** is how much the loop amplifies a disturbance at its worst frequency; near 1.5 is comfortable and above 2 it rings. **Crossover** is the frequency up to which the loop actively corrects.
