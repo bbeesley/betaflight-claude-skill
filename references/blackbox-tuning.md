@@ -76,6 +76,8 @@ python -m scripts.flight_review <log.bbl> --whatif tpa_rate=35 --whatif d=1.25
 python -m scripts.flight_review <log.bbl> --event 99.3 --axis roll
 ```
 
+If the pilot landed with logging still on, the review finds the landed tail and leaves it out, saying so under the file name: touchdown bumps (accelerometer jolts at low throttle just before the quad comes to rest), or the quad sitting armed on the ground (idle throttle, accelerometer steady at one g, gyro still). It cuts 0.5 s before the first bump or before the rest. Tell the pilot when it did, since ground time would otherwise count as calm low-throttle flight and the bumps as wobble. `--no-trim` keeps the tail. Without accelerometer logging it cannot check.
+
 `--event` prints setpoint, gyro, the P, I, D and F terms, each motor and the slowest motor's speed every 10 ms around one moment (time as in the worst moments table; `--span` sets the half-width, default 0.4 s). Use it on the twitches the pilot reports before naming a cause: it shows whether a kick is a ring at the loop's own frequency, a motor slowed almost to a stop, or a stick move.
 
 Add `python -m scripts.spectral_analysis <log.bbl>` when noise is the question and `python -m scripts.step_response <log.bbl> --bandpass --active-only` when the complaint is overshoot or bounce at the end of stick moves (indicative on an ordinary log: it needs sharp stick moves to work from). See [Reading flight_review](#reading-flight_review) for what each section means and how far to trust it.
@@ -244,6 +246,7 @@ Offer it alongside a recommendation from the ordinary log, never in place of one
 
 | Section | What it is | Trust |
 |---------|-----------|-------|
+| Landed with logging on | A line under the file name when the log ran on after touchdown, with where the review stops and how much it left out | Detected from throttle, accelerometer and gyro. Checked on synthetic landings and against five real logs that end in the air; not yet seen on a real landing |
 | Tune as logged | Settings from the log header in CLI names, with the firmware default where they differ | Exact. Defaults shown are for 2025.12 and later |
 | What stands out | Plain statements of evidence with their numbers | A starting point for step 3, not advice |
 | Throttle use and motor headroom | Share of time in each throttle band, with a motor at its cap or floor, and with one motor at the cap while another is at the floor; slowest motor speed below 15% throttle | Measured. A motor at the cap alone costs thrust, not control. "Cap and floor at once" means the commands filled the motor range: noise if motor dither is high in that band, lost control if it is low. Under-counts when sag compensation or dynamic idle is on |

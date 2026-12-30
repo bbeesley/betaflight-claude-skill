@@ -363,6 +363,42 @@ def test_flight_review() -> bool:
                  f"{flown.get('crossover_hz')} Hz")
     ok &= _check("what-if scales D noise", more_d["d_noise_vs_now"] == 1.25, str(more_d["d_noise_vs_now"]))
     ok &= _check("tune table flags the default", any(row.get("differs") is False for row in r["tune"]["rows"]))
+    return ok & _landed_tail_checks(fr, sc, cols)
+
+
+def _landed_tail_checks(fr, sc, cols):
+    """The flight ends at 5% throttle from 52 s; add an accelerometer and land it at 56 s."""
+    import numpy as np
+
+    rng = np.random.default_rng(2)
+    t = cols["time"] / 1e6
+    one_g = 2048.0
+    falling = np.where(cols["setpoint[3]"] / 10.0 < 12, 0.75, 1.0 + (cols["setpoint[3]"] / 10.0 - 25) / 100)
+    acc_z = one_g * falling + rng.normal(0, 0.05 * one_g, len(t))
+
+    def with_acc(z, gyro_quiet_from=None):
+        out = dict(cols, **{"accSmooth[0]": np.zeros(len(t)), "accSmooth[1]": np.zeros(len(t)), "accSmooth[2]": z})
+        if gyro_quiet_from is not None:
+            for ax in range(3):
+                g = out[f"gyroADC[{ax}]"].copy()
+                g[t >= gyro_quiet_from] = rng.normal(0, 0.5, int((t >= gyro_quiet_from).sum()))
+                out[f"gyroADC[{ax}]"] = g
+        return out
+
+    ok = _check("a log that ends in the air is not trimmed", fr.Log.from_columns(sc, with_acc(acc_z)).landing is None)
+    ground = acc_z.copy()
+    ground[t >= 56.0] = one_g + rng.normal(0, 0.005 * one_g, int((t >= 56.0).sum()))
+    sat = fr.Log.from_columns(sc, with_acc(ground, 56.0)).landing or {}
+    ok &= _check("sitting armed on the ground is trimmed", sat.get("reason") == "sat on the ground armed"
+                 and 55.0 <= sat.get("cut_at_s", 0) <= 56.0, str(sat))
+    bumped = ground.copy()
+    for at in (56.0, 56.3):
+        bumped[(t >= at) & (t < at + 0.02)] = 3.0 * one_g
+    hit = fr.Log.from_columns(sc, with_acc(bumped, 56.0)).landing or {}
+    ok &= _check("touchdown bumps are found and trimmed", hit.get("reason") == "touchdown bumps"
+                 and hit.get("bumps") == 2 and 55.3 <= hit.get("cut_at_s", 0) <= 55.6, str(hit))
+    kept = fr.Log.from_columns(sc, with_acc(bumped, 56.0), trim=False)
+    ok &= _check("trim=False keeps the whole log", kept.landing is None and kept.t[-1] - kept.t[0] > 59)
     return ok
 
 

@@ -17,6 +17,7 @@ Usage:
 
 What-if keys: p, i, d (gain multipliers), tpa_rate (percent), tpa_breakpoint
 (1000-2000), dterm_lpf (extra PT1 stages, cut-offs in Hz separated by ':').
+A log that runs on after touchdown is cut before the landing; --no-trim keeps it.
 See references/blackbox-tuning.md for how to read the output.
 """
 
@@ -48,6 +49,12 @@ WINDOW_S = 0.5
 MIN_WINDOWS = 8
 TRUST_STILL_WINDOWS = 40
 EVENT_STEP_MS = 10
+GROUND_THROTTLE_PCT = 12.0
+GROUND_GYRO_DPS = 20.0
+GROUND_ACC_BAND = 0.15
+IMPACT_SEARCH_S = 4.0
+IMPACT_CHAIN_S = 1.0
+TRIM_MARGIN_S = 0.5
 # (blackbox header key, CLI name, default on Betaflight 2025.12 and later)
 TUNE_KEYS = (
     ("rollPID", "p_roll, i_roll, d_roll", [45, 80, 30]),
@@ -85,7 +92,7 @@ IGNORED_SETTING_KEYS = {
 class Log:
     """Decoded main frames in physical units plus the header settings."""
 
-    def __init__(self, path, session=None):
+    def __init__(self, path, session=None, trim=True):
         if not Path(path).is_file():
             sys.exit(f"error: no such log file: {path}")
         raw = Path(path).read_bytes()
@@ -102,16 +109,23 @@ class Log:
             sys.exit(f"error: {path} holds too little flight data to review")
         arr = np.asarray(parser.main_frames, dtype=np.float64)
         self._load(str(path), parser.sys_config,
-                   {n: arr[:, i] for i, n in enumerate(parser.main_field_names)})
+                   {n: arr[:, i] for i, n in enumerate(parser.main_field_names)}, trim)
 
     @classmethod
-    def from_columns(cls, sys_config, cols, path="synthetic"):
+    def from_columns(cls, sys_config, cols, path="synthetic", trim=True):
         """Build a log from raw column arrays (used by the self-test)."""
         log = cls.__new__(cls)
-        log._load(path, sys_config, {k: np.asarray(v, dtype=np.float64) for k, v in cols.items()})
+        log._load(path, sys_config, {k: np.asarray(v, dtype=np.float64) for k, v in cols.items()}, trim)
         return log
 
-    def _load(self, path, sys_config, cols):
+    def _load(self, path, sys_config, cols, trim=True):
+        self._load_columns(path, sys_config, cols)
+        self.landing = landed_tail(self) if trim else None
+        if self.landing:
+            cut = self.landing["index"]
+            self._load_columns(path, sys_config, {k: v[:cut] for k, v in cols.items()})
+
+    def _load_columns(self, path, sys_config, cols):
         self.path = path
         self.sc = sys_config
         self.cols = cols
@@ -168,6 +182,63 @@ class Log:
             "breakpoint": float(self.sc.get("tpa_breakpoint", 2000) or 2000),
             "mode": "D" if self.sc.get("tpa_mode", 1) in (1, "D") else "PD",
         }
+
+
+def _smooth(x, k):
+    """Moving average over k samples, without sagging at the ends of the log."""
+    w = np.ones(k)
+    return np.convolve(x, w, mode="same") / np.convolve(np.ones(len(x)), w, mode="same")
+
+
+def landed_tail(log):
+    """Where the flight ends if the log ran on after touchdown, or None. See blackbox-tuning.md."""
+    if not all(f"accSmooth[{i}]" in log.cols for i in range(3)):
+        return None
+    amag = np.linalg.norm(np.column_stack([log.cols[f"accSmooth[{i}]"] for i in range(3)]), axis=1)
+    hover = (log.throttle >= 15) & (log.throttle <= 35)
+    if hover.sum() < log.fs:
+        return None
+    one_g = float(np.median(amag[hover]))
+    k = max(int(0.2 * log.fs), 1)
+    level = _smooth(amag, k)
+    spread = np.sqrt(np.maximum(_smooth(amag ** 2, k) - level ** 2, 0.0))
+    quiet = _smooth(np.abs(log.gyro).max(axis=1), k)
+    ground = ((log.throttle < GROUND_THROTTLE_PCT) & (np.abs(level / one_g - 1) < GROUND_ACC_BAND)
+              & (spread < 0.05 * one_g) & (quiet < GROUND_GYRO_DPS))
+    settled = _smooth(ground.astype(float), max(int(0.5 * log.fs), 1)) > 0.8
+    moving = np.flatnonzero(~settled)
+    rest_start = int(moving[-1]) + 1 if len(moving) else 0
+    rest_s = (log.n - rest_start) / log.fs
+    jolt = amag - _smooth(amag, max(int(0.1 * log.fs), 1))
+    limit = max(6.0 * float(jolt[log.throttle >= 15].std()), 0.5 * one_g)
+    lo = max(0, rest_start - int(IMPACT_SEARCH_S * log.fs))
+    hits = [int(i) for i in np.flatnonzero(np.abs(jolt[lo:rest_start]) > limit) + lo if log.throttle[i] < 25]
+    first = None
+    if hits and (rest_start - hits[-1]) / log.fs <= 2.0:
+        first = hits[-1]
+        for i in reversed(hits):
+            if (first - i) / log.fs > IMPACT_CHAIN_S:
+                break
+            first = i
+        if np.mean(log.throttle[first:] < 25) < 0.9:
+            first = None
+    bumps = 0
+    if first is not None:
+        chain = [i for i in hits if i >= first]
+        bumps = 1 + sum(1 for a, b in zip(chain, chain[1:]) if (b - a) / log.fs > 0.1)
+    if first is not None and (rest_s >= 0.5 or rest_start == log.n):
+        reason, start = "touchdown bumps", first
+    elif rest_s >= 1.0:
+        reason, start = "sat on the ground armed", rest_start
+    else:
+        return None
+    cut = max(int(start - TRIM_MARGIN_S * log.fs), 0)
+    if cut < 2000:
+        return None
+    t0 = log.t[0]
+    return {"index": cut, "reason": reason, "cut_at_s": round(float(log.t[cut] - t0), 1),
+            "removed_s": round(float(log.t[-1] - log.t[cut]), 1),
+            "on_ground_s": round(rest_s, 1), "bumps": bumps}
 
 
 def _rms(x):
@@ -653,6 +724,7 @@ def _print_event(ev):
 def review(log, whatifs):
     out = {"file": log.path,
            "firmware": log.sc.get("Firmware revision"),
+           "landing": {k: v for k, v in log.landing.items() if k != "index"} if log.landing else None,
            "tune": tune_as_logged(log),
            "envelope": envelope(log),
            "by_throttle": wobble_and_noise(log),
@@ -711,6 +783,12 @@ def _print_review(r):
         v = env["vbat"]
         print(f"   battery: {v['start']} V at start, {v['end']} V at end, lowest 1% of samples below {v['p1']} V"
               f" ({v['cells']} cells assumed)")
+    land = r.get("landing")
+    if land:
+        what = (f"{land['bumps']} touchdown bump(s)" if land["reason"] == "touchdown bumps"
+                else "the quad sitting armed on the ground")
+        print(f"   landed with logging on: the log ends with {what}, {land['on_ground_s']} s on the ground."
+              f"\n   Reviewed up to {land['cut_at_s']} s; the last {land['removed_s']} s are left out (--no-trim keeps them).")
     tune = r["tune"]
     print("\n-- Tune as logged" + (" (firmware default shown where the value differs)" if tune["defaults_known"]
                                    else " (firmware older than 2025.12: defaults not compared)"))
@@ -869,9 +947,11 @@ def main():
     ap.add_argument("--axis", choices=AXES, default="roll", help="axis for --event (default roll)")
     ap.add_argument("--span", type=float, default=0.4, metavar="SECONDS",
                     help="half-width of the --event window (default 0.4)")
+    ap.add_argument("--no-trim", action="store_true",
+                    help="keep a landed tail (touchdown bumps, time armed on the ground)")
     args = ap.parse_args()
 
-    log = Log(args.input, args.session)
+    log = Log(args.input, args.session, trim=not args.no_trim and args.event is None)
     if args.event is not None:
         ev = event_window(log, args.event, AXES.index(args.axis), args.span)
         if args.json:
@@ -882,7 +962,7 @@ def main():
     result = review(log, args.whatif)
     older = older_log = None
     if args.compare:
-        older_log = Log(args.compare)
+        older_log = Log(args.compare, trim=not args.no_trim)
         older = review(older_log, [])
     if args.json:
         doc = {"review": result}
